@@ -1,5 +1,6 @@
 import asyncio
 from collections import deque
+from contextlib import asynccontextmanager
 from typing import Literal
 from uuid import uuid4
 
@@ -62,6 +63,7 @@ class Session:
         self.start = self.revision = 0
         self.changed = asyncio.Event()
         self.lock = asyncio.Lock()
+        self.last_interaction = asyncio.get_running_loop().time()
         self.last_output = 0.0
         self.closed = False
         self.error = None
@@ -92,8 +94,16 @@ class Session:
         await asyncio.gather(self.reader_task, return_exceptions=True)
         await self.writer.wait_closed()
 
-    async def interact(self, actions, since: int | None, wait_ms: int) -> Observation:
+    @asynccontextmanager
+    async def _interaction(self):
         async with self.lock:
+            try:
+                yield
+            finally:
+                self.last_interaction = asyncio.get_running_loop().time()
+
+    async def interact(self, actions, since: int | None, wait_ms: int) -> Observation:
+        async with self._interaction():
             if since is None:
                 since = self.revision
             if not 0 <= since <= self.revision:

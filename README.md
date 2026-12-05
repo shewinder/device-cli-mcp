@@ -38,11 +38,13 @@ uv sync --locked
 uv run --locked device-cli-mcp --transport streamable-http --host 0.0.0.0 --port 8000
 ```
 
-MCP 端点是 `http://<服务地址>:8000/mcp`。服务默认监听 `127.0.0.1`，只有显式指定 `--host 0.0.0.0` 或具体网卡地址时才会接受其他机器的连接。HTTP 模式使用有状态的 MCP 会话，设备的 Telnet 连接会在多次 HTTP 请求之间保持，直到 agent 调用 `close` 或服务退出。
+MCP 端点是 `http://<服务地址>:8000/mcp`。服务默认监听 `127.0.0.1`，只有显式指定 `--host 0.0.0.0` 或具体网卡地址时才会接受其他机器的连接。HTTP 模式使用有状态的 MCP 会话，设备的 Telnet 连接会在多次 HTTP 请求之间保持。每个 MCP 会话管理自己的设备连接，MCP 会话结束时释放这些连接。
 
 HTTP 模式下，`session_id` 仍然是设备终端会话的标识，MCP 客户端还会维护自己的 HTTP 会话。不要把 HTTP 请求切换到另一个 MCP 客户端后继续使用原来的 `session_id`。当前实现适合单进程部署。
 
 ## 工具
+
+Telnet 会话默认空闲 **1800 秒（30 分钟）** 后自动断开并释放缓冲。从 `open` 或最近一次 `interact` 返回时开始计时，包括 `actions=[]` 的只读调用。正在执行的调用会暂停计时；设备主动发送的日志不会延长空闲时间。服务约每秒检查一次，过期的 `session_id` 需要重新 `open`。stdio 和 HTTP 均可通过启动参数 `--telnet-idle-timeout 600` 改为 10 分钟，设为 `0` 可关闭 Telnet 空闲回收。该参数独立于 `wait_ms` 和 MCP HTTP 会话的超时。
 
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
