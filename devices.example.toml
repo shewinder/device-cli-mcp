@@ -1,7 +1,0 @@
-[devices.lab]
-host = "192.0.2.10"
-port = 23
-encoding = "utf-8"
-enter = "CRLF"
-cols = 100
-rows = 30

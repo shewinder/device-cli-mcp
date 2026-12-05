@@ -2,7 +2,6 @@ import asyncio
 import sys
 import tempfile
 import unittest
-from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -40,24 +39,32 @@ class TelnetStdioTest(unittest.IsolatedAsyncioTestCase):
         listener = await asyncio.start_server(device, "127.0.0.1", 0)
         async with listener, asyncio.timeout(25):
             with tempfile.TemporaryDirectory() as directory:
-                config = Path(directory, "devices.toml")
                 port = listener.sockets[0].getsockname()[1]
-                config.write_text(f'[devices.lab]\nhost="127.0.0.1"\nport={port}\n')
                 params = StdioServerParameters(
                     command=sys.executable,
-                    args=["-m", "device_cli_mcp.server", "--config", str(config)],
+                    args=["-m", "device_cli_mcp.server"],
+                    cwd=directory,
                 )
                 async with stdio_client(params) as streams, ClientSession(*streams) as client:
                     await client.initialize()
                     tools = await client.list_tools()
                     self.assertEqual({tool.name for tool in tools.tools}, {"open", "interact", "close"})
+                    schema = next(tool.inputSchema for tool in tools.tools if tool.name == "open")
+                    self.assertEqual(schema["required"], ["host"])
+                    self.assertEqual(schema["properties"]["port"]["default"], 23)
+                    self.assertEqual(schema["properties"]["protocol"]["default"], "telnet")
+                    ssh = await client.call_tool("open", {
+                        "host": "127.0.0.1", "port": port, "protocol": "ssh",
+                    })
+                    self.assertTrue(ssh.isError)
+                    self.assertIn("SSH is not implemented", ssh.content[0].text)
 
                     async def call(name, **args):
                         result = await client.call_tool(name, args)
                         self.assertFalse(result.isError, result.content)
                         return result.structuredContent
 
-                    view = await call("open", device_id="lab")
+                    view = await call("open", host="127.0.0.1", port=port)
                     sid = view["session_id"]
                     self.assertEqual(view["screen"], "Username: ")
 

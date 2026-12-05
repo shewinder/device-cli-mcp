@@ -8,31 +8,33 @@
 
 ```powershell
 uv sync --locked
-Copy-Item devices.example.toml devices.toml
 ```
 
-编辑 `devices.toml`，把 `lab` 的 `host` 改为实际设备地址。`port` 默认是 `23`。`encoding` 和 `enter` 建议沿用已验证的 Python 脚本参数，例如 `gbk` 和 `CR`。`enter` 支持 `CRLF`、`CR`、`LF`。`cols`、`rows` 是本地屏幕尺寸，设备请求窗口大小时也会收到这两个值。
-
-在 MCP 客户端中添加一个 stdio 服务。下面的配置假设项目位于 `C:\work\device-cli-mcp`，请将两个绝对路径替换为实际路径。
+在 MCP 客户端中添加一个 stdio 服务。请将下面的可执行文件路径替换为实际路径。从旧版升级时，移除客户端启动参数中的 `--config` 及其路径并重启服务。
 
 ```json
 {
   "mcpServers": {
     "device-cli-mcp": {
-      "command": "C:\\work\\device-cli-mcp\\.venv\\Scripts\\device-cli-mcp.exe",
-      "args": ["--config", "C:\\work\\device-cli-mcp\\devices.toml"]
+      "command": "C:\\work\\device-cli-mcp\\.venv\\Scripts\\device-cli-mcp.exe"
     }
   }
 }
 ```
 
-让客户端启动这个服务，即可调用 `open` 连接设备 `lab`。同一个服务进程可以持有多个独立会话。
+让客户端启动服务后，把设备的 IP 地址或主机名告诉 agent 即可。例如“连接 192.0.2.10 的 2323 端口”，对应的 `open` 参数如下。
+
+```json
+{"host": "192.0.2.10", "port": 2323, "protocol": "telnet"}
+```
+
+`host` 是唯一必填项。`protocol` 默认 `telnet`，Telnet 端口默认 `23`。`ssh` 是预留值，当前调用会返回“SSH is not implemented yet.”。每次连接也可以指定 `encoding`（默认 `utf-8`）、`enter`（`CRLF`、`CR` 或 `LF`，默认 `CRLF`）、`term`（默认 `vt100`）和屏幕尺寸 `cols`、`rows`（默认 80 × 24）。同一个服务进程可以持有多个独立会话。
 
 ## 工具
 
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
-| `open` | `device_id`, `wait_ms=1000` | 建立连接，然后等首屏。即使设备还没输出，也返回会话 ID。 |
+| `open` | `host`, `protocol="telnet"`, `port=23`, `wait_ms=1000`，可选终端参数见上文 | 建立连接，然后等首屏。即使设备还没输出，也返回会话 ID。 |
 | `interact` | `session_id`, `actions`, `since`, `wait_ms=1000` | 按顺序发送动作并读取结果。`actions=[]` 只观察。 |
 | `close` | `session_id` | 断开连接并释放输出缓冲。 |
 

@@ -1,19 +1,18 @@
 import argparse
 import asyncio
 from contextlib import asynccontextmanager
-from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
-from .config import Device, load_devices
+from .config import Columns, Device, Enter, Host, Port, Rows
 from .session import Key, Observation, Session, Text
 
 WaitMs = Annotated[int, Field(ge=0, le=30000)]
 
 
-def create_server(devices: dict[str, Device]) -> FastMCP:
+def create_server() -> FastMCP:
     sessions: dict[str, Session] = {}
 
     @asynccontextmanager
@@ -27,11 +26,19 @@ def create_server(devices: dict[str, Device]) -> FastMCP:
     server = FastMCP("device-cli-mcp", lifespan=lifespan)
 
     @server.tool(name="open")
-    async def open_device(device_id: str, wait_ms: WaitMs = 1000) -> Observation:
-        """Connect to a configured device and observe its first screen, including login prompts."""
-        if device_id not in devices:
-            raise ValueError(f"Unknown device. Configured IDs: {', '.join(devices)}")
-        session = await Session.connect(devices[device_id])
+    async def open_device(
+        host: Host, port: Port = 23, wait_ms: WaitMs = 1000,
+        encoding: str = "utf-8", enter: Enter = "CRLF", term: str = "vt100",
+        cols: Columns = 80, rows: Rows = 24,
+        protocol: Literal["telnet", "ssh"] = "telnet",
+    ) -> Observation:
+        """Open an interactive session and observe its first screen. Telnet is available;
+        the ssh protocol value is reserved for future support."""
+        if protocol == "ssh":
+            raise ValueError("SSH is not implemented yet.")
+        device = Device(host=host, port=port, encoding=encoding, enter=enter,
+                        term=term, cols=cols, rows=rows)
+        session = await Session.connect(device)
         try:
             result = await session.interact([], 0, wait_ms)
         except BaseException:
@@ -65,13 +72,8 @@ def create_server(devices: dict[str, Device]) -> FastMCP:
 
 def main():
     parser = argparse.ArgumentParser(description="Interactive Telnet MCP server (stdio)")
-    parser.add_argument("--config", type=Path, default=Path("devices.toml"))
-    args = parser.parse_args()
-    try:
-        devices = load_devices(args.config)
-    except (OSError, ValueError) as exc:
-        parser.exit(2, f"Device configuration error: {exc}\n")
-    create_server(devices).run(transport="stdio")
+    parser.parse_args()
+    create_server().run(transport="stdio")
 
 
 if __name__ == "__main__":
