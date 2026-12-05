@@ -1,6 +1,6 @@
 # device-cli-mcp
 
-通过 MCP stdio 操作持久的 Telnet 终端会话。服务直接用 `telnetlib3` 连接设备，用 `pyte` 还原屏幕。登录、菜单和分页都由 agent 根据当前画面处理。设备输入只发往连接，屏幕只显示设备返回的数据。
+通过 MCP stdio 或 Streamable HTTP 操作持久的 Telnet 终端会话。服务直接用 `telnetlib3` 连接设备，用 `pyte` 还原屏幕。登录、菜单和分页都由 agent 根据当前画面处理。设备输入只发往连接，屏幕只显示设备返回的数据。
 
 ## 在 Windows 上接入
 
@@ -10,7 +10,7 @@
 uv sync --locked
 ```
 
-在 MCP 客户端中添加一个 stdio 服务。请将下面的可执行文件路径替换为实际路径。从旧版升级时，移除客户端启动参数中的 `--config` 及其路径并重启服务。
+在 MCP 客户端中添加一个 stdio 服务。请将下面的可执行文件路径替换为实际路径。
 
 ```json
 {
@@ -29,6 +29,18 @@ uv sync --locked
 ```
 
 `host` 是唯一必填项。`protocol` 默认 `telnet`，Telnet 端口默认 `23`。`ssh` 是预留值，当前调用会返回“SSH is not implemented yet.”。每次连接也可以指定 `encoding`（默认 `utf-8`）、`enter`（`CRLF`、`CR` 或 `LF`，默认 `CRLF`）、`term`（默认 `vt100`）和屏幕尺寸 `cols`、`rows`（默认 80 × 24）。同一个服务进程可以持有多个独立会话。
+
+## Streamable HTTP
+
+需要让远程 MCP 客户端访问时，启动 HTTP 服务：
+
+```powershell
+uv run --locked device-cli-mcp --transport streamable-http --host 0.0.0.0 --port 8000
+```
+
+MCP 端点是 `http://<服务地址>:8000/mcp`。服务默认监听 `127.0.0.1`，只有显式指定 `--host 0.0.0.0` 或具体网卡地址时才会接受其他机器的连接。HTTP 模式使用有状态的 MCP 会话，设备的 Telnet 连接会在多次 HTTP 请求之间保持，直到 agent 调用 `close` 或服务退出。
+
+HTTP 模式下，`session_id` 仍然是设备终端会话的标识，MCP 客户端还会维护自己的 HTTP 会话。不要把 HTTP 请求切换到另一个 MCP 客户端后继续使用原来的 `session_id`。当前实现适合单进程部署。
 
 ## 工具
 

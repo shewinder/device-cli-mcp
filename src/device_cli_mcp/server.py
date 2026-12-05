@@ -12,7 +12,7 @@ from .session import Key, Observation, Session, Text
 WaitMs = Annotated[int, Field(ge=0, le=30000)]
 
 
-def create_server() -> FastMCP:
+def create_server(*, host: str = "127.0.0.1", port: int = 8000) -> FastMCP:
     sessions: dict[str, Session] = {}
 
     @asynccontextmanager
@@ -23,7 +23,7 @@ def create_server() -> FastMCP:
             await asyncio.gather(*(s.close() for s in sessions.values()))
             sessions.clear()
 
-    server = FastMCP("device-cli-mcp", lifespan=lifespan)
+    server = FastMCP("device-cli-mcp", host=host, port=port, lifespan=lifespan)
 
     @server.tool(name="open")
     async def open_device(
@@ -71,9 +71,29 @@ def create_server() -> FastMCP:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Interactive Telnet MCP server (stdio)")
-    parser.parse_args()
-    create_server().run(transport="stdio")
+    parser = argparse.ArgumentParser(description="Interactive Telnet MCP server")
+    parser.add_argument(
+        "--transport",
+        choices=("stdio", "streamable-http"),
+        default="stdio",
+        help="MCP transport. stdio is the default.",
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="HTTP listen address when using streamable-http.",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8000,
+        help="HTTP listen port when using streamable-http.",
+    )
+    args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("--port must be between 1 and 65535")
+    # The same tool registration is used for both transports.
+    create_server(host=args.host, port=args.port).run(transport=args.transport)
 
 
 if __name__ == "__main__":
