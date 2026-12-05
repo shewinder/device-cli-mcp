@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "device-cli-mcp"
+version = "0.1.0"
+description = "Interactive Telnet device sessions over MCP"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=1.12,<2",
+    "pydantic>=2.8,<3",
+    "pyte>=0.8.2,<0.9",
+    "telnetlib3>=4.0.5,<5",
+]
+
+[project.scripts]
+device-cli-mcp = "device_cli_mcp.server:main"
