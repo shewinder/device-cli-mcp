@@ -1,12 +1,12 @@
 import argparse
 import asyncio
 from contextlib import asynccontextmanager
-from typing import Annotated, Literal
+from typing import Annotated
 
 from mcp.server.fastmcp import Context, FastMCP
 from pydantic import Field
 
-from .config import Columns, Device, Enter, Host, Port, Rows
+from .config import Columns, Device, Enter, Host, Port, Protocol, Rows
 from .session import DEFAULT_QUIET_MS, Key, Observation, Session, Text
 
 WaitMs = Annotated[int, Field(ge=0, le=30000)]
@@ -25,7 +25,8 @@ async def expire_idle_sessions(sessions: dict[str, Session], timeout: int):
         await asyncio.gather(*(s.close() for s in expired))
 
 
-def create_server(*, host: str = "127.0.0.1", port: int = 8000,
+def create_server(*, host: str = "127.0.0.1", port: int = 8000, ssh_known_hosts: str | None = None,
+                  ssh_accept_new: bool = False,
                   telnet_idle_timeout: int = DEFAULT_TELNET_IDLE_TIMEOUT) -> FastMCP:
     if telnet_idle_timeout < 0:
         raise ValueError("telnet_idle_timeout must be nonnegative")
@@ -48,18 +49,21 @@ def create_server(*, host: str = "127.0.0.1", port: int = 8000,
 
     @server.tool(name="open")
     async def open_device(
-        ctx: Context, host: Host, port: Port = 23, wait_ms: WaitMs = 1000,
-        encoding: str = "utf-8", enter: Enter = "CRLF", term: str = "vt100",
+        ctx: Context, host: Host, port: Port | None = None, wait_ms: WaitMs = 1000,
+        encoding: str = "utf-8", enter: Enter | None = None, term: str = "vt100",
         cols: Columns = 80, rows: Rows = 24,
-        protocol: Literal["telnet", "ssh"] = "telnet",
+        protocol: Protocol = "telnet", username: str | None = None, password: str | None = None,
     ) -> Observation:
-        """Open an interactive session and observe its first screen. Telnet is available;
-        the ssh protocol value is reserved for future support."""
+        """Open a persistent interactive device terminal. SSH requires username and password.
+        Default port/Enter: Telnet 23/CRLF, SSH 22/CR. wait_ms controls the first observation."""
+        device = Device.for_protocol(host, protocol, port, enter, encoding=encoding, term=term,
+                                     cols=cols, rows=rows)
         if protocol == "ssh":
-            raise ValueError("SSH is not implemented yet.")
-        device = Device(host=host, port=port, encoding=encoding, enter=enter,
-                        term=term, cols=cols, rows=rows)
-        session = await Session.connect(device)
+            if not username or password is None:
+                raise ValueError("SSH requires username and password")
+            session = await Session.connect_ssh(device, username, password, ssh_known_hosts, ssh_accept_new)
+        else:
+            session = await Session.connect(device)
         try:
             result = await session.interact([], 0, wait_ms)
         except BaseException:
@@ -96,7 +100,7 @@ def create_server(*, host: str = "127.0.0.1", port: int = 8000,
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Interactive Telnet MCP server")
+    parser = argparse.ArgumentParser(description="Interactive Telnet and SSH MCP server")
     parser.add_argument(
         "--transport",
         choices=("stdio", "streamable-http"),
@@ -114,15 +118,21 @@ def main():
         default=8000,
         help="HTTP listen port when using streamable-http.",
     )
-    parser.add_argument("--telnet-idle-timeout", type=int, default=DEFAULT_TELNET_IDLE_TIMEOUT,
-                        metavar="SECONDS", help="Telnet idle timeout (default: 1800; 0 disables).")
+    parser.add_argument("--session-idle-timeout", "--telnet-idle-timeout", type=int,
+                        default=DEFAULT_TELNET_IDLE_TIMEOUT, metavar="SECONDS",
+                        help="Device session idle timeout (default: 1800; 0 disables).")
+    parser.add_argument("--ssh-known-hosts", help="SSH known_hosts file (default: ~/.ssh/known_hosts).")
+    parser.add_argument("--ssh-host-key-policy", choices=("strict", "accept-new"), default="strict",
+                        help="With accept-new, record the first key and reject changed keys.")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
-    if args.telnet_idle_timeout < 0:
-        parser.error("--telnet-idle-timeout must be nonnegative")
+    if args.session_idle_timeout < 0:
+        parser.error("--session-idle-timeout must be nonnegative")
     # The same tool registration is used for both transports.
-    create_server(host=args.host, port=args.port, telnet_idle_timeout=args.telnet_idle_timeout).run(
+    create_server(host=args.host, port=args.port, ssh_known_hosts=args.ssh_known_hosts,
+                  ssh_accept_new=args.ssh_host_key_policy == "accept-new",
+                  telnet_idle_timeout=args.session_idle_timeout).run(
         transport=args.transport
     )
 

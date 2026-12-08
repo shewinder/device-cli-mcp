@@ -1,14 +1,17 @@
 import asyncio
 from collections import deque
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
+import asyncssh
 import pyte
 import telnetlib3
 from pydantic import BaseModel, ConfigDict
 
 from .config import Device
+from .host_keys import AcceptNewHostKey
 
 
 class Text(BaseModel):
@@ -53,9 +56,45 @@ class Session:
         )
         return cls(device, reader, writer)
 
-    def __init__(self, device, reader, writer):
+    @classmethod
+    async def connect_ssh(cls, device: Device, username: str, password: str, known_hosts: str | None,
+                          accept_new: bool = False):
+        trust = {"known_hosts": known_hosts} if known_hosts else {}
+        if accept_new:
+            path = Path(known_hosts or "~/.ssh/known_hosts").expanduser()
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            path.touch(mode=0o600, exist_ok=True)
+            trust = {"known_hosts": str(path), "client_factory": lambda: AcceptNewHostKey(path)}
+        try:
+            connection = await asyncssh.connect(
+                device.host, device.port, username=username, password=password, config=None,
+                preferred_auth=("keyboard-interactive", "password"), connect_timeout=8,
+                **trust,
+            )
+        except asyncssh.HostKeyNotVerifiable as exc:
+            raise ValueError("SSH host key verification failed; verify the device key in known_hosts") from exc
+        except asyncssh.PermissionDenied as exc:
+            raise ValueError("SSH authentication failed for this user") from exc
+        except TimeoutError as exc:
+            raise ValueError("SSH connection or authentication timed out") from exc
+        try:
+            async with asyncio.timeout(8):
+                process = await connection.create_process(
+                    request_pty=True, term_type=device.term, term_size=(device.cols, device.rows),
+                    encoding=device.encoding, errors="replace", stderr=asyncssh.STDOUT,
+                )
+            return cls(device, process.stdout, process.stdin, connection)
+        except BaseException as exc:
+            connection.close()
+            await connection.wait_closed()
+            if isinstance(exc, (asyncssh.ChannelOpenError, TimeoutError)):
+                raise ValueError(f"SSH interactive PTY/shell request failed: {exc or 'timed out'}") from exc
+            raise
+
+    def __init__(self, device, reader, writer, connection=None):
         self.id = uuid4().hex
         self.writer = writer
+        self.connection = connection if connection is not None else writer
         self.enter = ENTER[device.enter]
         self.screen = pyte.Screen(device.cols, device.rows)
         self.stream = pyte.Stream(self.screen)
@@ -84,15 +123,15 @@ class Session:
         finally:
             self.closed = True
             self.changed.set()
-            self.writer.close()
+            self.connection.close()
 
     async def close(self):
         self.closed = True
         self.changed.set()
-        self.writer.close()
+        self.connection.close()
         self.reader_task.cancel()
         await asyncio.gather(self.reader_task, return_exceptions=True)
-        await self.writer.wait_closed()
+        await self.connection.wait_closed()
 
     @asynccontextmanager
     async def _interaction(self):

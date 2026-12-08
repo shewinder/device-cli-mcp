@@ -51,13 +51,13 @@ class TelnetStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual({tool.name for tool in tools.tools}, {"open", "interact", "close"})
                     schema = next(tool.inputSchema for tool in tools.tools if tool.name == "open")
                     self.assertEqual(schema["required"], ["host"])
-                    self.assertEqual(schema["properties"]["port"]["default"], 23)
+                    self.assertNotIn("port", schema["required"])
                     self.assertEqual(schema["properties"]["protocol"]["default"], "telnet")
                     ssh = await client.call_tool("open", {
                         "host": "127.0.0.1", "port": port, "protocol": "ssh",
                     })
                     self.assertTrue(ssh.isError)
-                    self.assertIn("SSH is not implemented", ssh.content[0].text)
+                    self.assertIn("SSH requires username and password", ssh.content[0].text)
 
                     async def call(name, **args):
                         result = await client.call_tool(name, args)

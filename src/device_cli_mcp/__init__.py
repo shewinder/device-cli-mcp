@@ -1,1 +1,1 @@
-"""Interactive Telnet sessions for MCP clients."""
+"""Interactive Telnet and SSH sessions for MCP clients."""
