@@ -7,7 +7,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from pydantic import Field
 
 from .config import Columns, Device, Enter, Host, Port, Rows
-from .session import Key, Observation, Session, Text
+from .session import DEFAULT_QUIET_MS, Key, Observation, Session, Text
 
 WaitMs = Annotated[int, Field(ge=0, le=30000)]
 DEFAULT_TELNET_IDLE_TIMEOUT = 1800
@@ -71,15 +71,17 @@ def create_server(*, host: str = "127.0.0.1", port: int = 8000,
     @server.tool()
     async def interact(
         ctx: Context, session_id: str, actions: list[Text | Key], since: int | None = None,
-        wait_ms: WaitMs = 1000,
+        wait_ms: WaitMs = 1000, quiet_ms: WaitMs = DEFAULT_QUIET_MS,
     ) -> Observation:
         """Send actions once, then observe. [] only reads. Pass the last revision as since
-        to include asynchronous output between calls. Quiet/timeout does not imply completion.
+        to include asynchronous output between calls. wait_ms caps the observation; quiet_ms
+        controls early return after output (0 waits the full window unless disconnected).
+        A plain single-line command echo alone does not trigger quiet. Quiet/timeout does not imply completion.
         Text has no implicit Enter. Read with [] after timeout instead of resending input."""
         sessions = ctx.request_context.lifespan_context
         if session_id not in sessions:
             raise ValueError("Unknown or expired session_id; call open to reconnect")
-        return await sessions[session_id].interact(actions, since, wait_ms)
+        return await sessions[session_id].interact(actions, since, wait_ms, quiet_ms)
 
     @server.tool()
     async def close(ctx: Context, session_id: str) -> dict[str, str]:

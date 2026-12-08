@@ -49,7 +49,7 @@ Telnet 会话默认空闲 **1800 秒（30 分钟）** 后自动断开并释放�
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
 | `open` | `host`, `protocol="telnet"`, `port=23`, `wait_ms=1000`，可选终端参数见上文 | 建立连接，然后等首屏。即使设备还没输出，也返回会话 ID。 |
-| `interact` | `session_id`, `actions`, `since`, `wait_ms=1000` | 按顺序发送动作并读取结果。`actions=[]` 只观察。 |
+| `interact` | `session_id`, `actions`, `since`, `wait_ms=1000`, `quiet_ms=120` | 按顺序发送动作并读取结果。`actions=[]` 只观察。 |
 | `close` | `session_id` | 断开连接并释放输出缓冲。 |
 
 例如，设备提示输入用户名时调用 `interact`，其中 `session_id` 和 `since` 使用上一次观察返回的 `session_id` 和 `revision`。
@@ -67,7 +67,9 @@ Telnet 会话默认空闲 **1800 秒（30 分钟）** 后自动断开并释放�
 
 `screen` 是当前可见画面，`new_output` 保留 `since` 之后收到的文本（含控制字符），因此也可读取滚出屏幕的结果。省略 `since` 时从本次调用开始观察。缓冲上限为 65,536 个字符，旧数据按块淘汰。如果返回 `truncated=true`，说明所请求的部分输出已经被淘汰。
 
-`wait_ms` 控制连接或写入完成后等待输出的时间，范围为 0 到 30,000 毫秒。有新输出后静默约 120 毫秒就返回 `stop_reason="quiet"`；等到上限时返回 `"timeout"`。两者都需要结合画面判断命令进度。远端断开时返回 `"closed"`，此时可以用空动作读取末尾输出，再调用 `close` 释放会话。
+`wait_ms` 是连接或写入完成后的观察上限（0–30,000 毫秒）。用 `interact` 提交以回车结束的单行命令时，如果只收到命令本身、它的前缀或换行，工具会继续等待。所有回显仍包含在 `new_output` 中。出现其他文本后，默认连续 120 毫秒没有新增输出就返回 `stop_reason="quiet"`。
+
+`interact.quiet_ms` 可设为 0–30,000 毫秒。对于会先打印进度再停顿几秒的命令，可以传 `"quiet_ms": 0, "wait_ms": 5000`，收集整个 5 秒窗口的输出。到达上限返回 `"timeout"`，设备断开会提前返回 `"closed"`。如果命令还在运行，用 `actions=[]` 和上次的 `revision` 作为 `since` 续读，避免重复执行。远端断开后仍可读取末尾输出，再调用 `close` 释放会话。
 
 ## 本地验证
 

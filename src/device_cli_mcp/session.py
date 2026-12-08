@@ -29,7 +29,7 @@ KEYS = {
 }
 ENTER = {"CRLF": "\r\n", "CR": "\r", "LF": "\n"}
 HISTORY_LIMIT = 65536
-QUIET_SECONDS = 0.12
+DEFAULT_QUIET_MS = 120
 
 
 class Observation(BaseModel):
@@ -102,13 +102,25 @@ class Session:
             finally:
                 self.last_interaction = asyncio.get_running_loop().time()
 
-    async def interact(self, actions, since: int | None, wait_ms: int) -> Observation:
+    def _output_since(self, revision: int) -> str:
+        remaining = self.revision - revision
+        chunks = []
+        for chunk in reversed(self.history):
+            if remaining <= 0:
+                break
+            chunks.append(chunk[-remaining:])
+            remaining -= len(chunk)
+        return "".join(reversed(chunks))
+
+    async def interact(self, actions, since: int | None, wait_ms: int,
+                       quiet_ms: int = DEFAULT_QUIET_MS) -> Observation:
         async with self._interaction():
             if since is None:
                 since = self.revision
             if not 0 <= since <= self.revision:
                 raise ValueError(f"since must be between 0 and {self.revision}")
             baseline = since
+            expected_echo = None
             if actions:
                 if self.closed:
                     raise ValueError("Session closed; use actions=[] to read its final output")
@@ -116,10 +128,14 @@ class Session:
                 payload = "".join(
                     a.text if isinstance(a, Text) else keys[a.key] for a in actions
                 )
+                if payload.endswith(("\r", "\n")):
+                    line = payload.rstrip("\r\n")
+                    if "\n" not in line and "\r" not in line:
+                        expected_echo = line
                 baseline = self.revision
                 self.writer.write(payload)
                 await self.writer.drain()
-            reason = await self._wait(baseline, wait_ms)
+            reason = await self._wait(baseline, wait_ms, quiet_ms, expected_echo)
             # Trim blank rows but preserve spaces on the prompt/cursor row.
             rows = [row.rstrip() for row in self.screen.display]
             cursor = self.screen.cursor
@@ -127,19 +143,24 @@ class Session:
             return Observation(
                 session_id=self.id, state="closed" if self.closed else "open",
                 screen="\n".join(rows).rstrip("\n"),
-                new_output="".join(self.history)[max(0, since - self.start):],
+                new_output=self._output_since(since),
                 revision=self.revision, truncated=since < self.start,
                 stop_reason=reason, error=self.error,
             )
 
-    async def _wait(self, baseline: int, wait_ms: int):
+    async def _wait(self, baseline: int, wait_ms: int, quiet_ms: int, expected_echo: str | None):
         loop = asyncio.get_running_loop()
         deadline = loop.time() + wait_ms / 1000
         while not self.closed:
             now = loop.time()
             remaining = deadline - now
-            if self.revision > baseline:
-                quiet_in = self.last_output + QUIET_SECONDS - now
+            if quiet_ms and self.revision > baseline and expected_echo is not None:
+                # A device may echo a submitted line in several reads before executing it.
+                received = self._output_since(baseline).strip("\r\n")
+                if baseline < self.start or not expected_echo.startswith(received):
+                    expected_echo = None
+            if quiet_ms and self.revision > baseline and expected_echo is None:
+                quiet_in = self.last_output + quiet_ms / 1000 - now
                 if quiet_in <= 0:
                     return "quiet"
                 remaining = min(remaining, quiet_in)

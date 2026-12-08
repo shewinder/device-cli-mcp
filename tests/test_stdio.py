@@ -79,6 +79,11 @@ class TelnetStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("Password: ", view["screen"])
                     view = await interact(line("sample"))
                     self.assertNotIn("sample", view["screen"])
+                    # Already-buffered output would normally allow an early quiet return.
+                    observed = await call("interact", session_id=sid, actions=[], since=0,
+                                          wait_ms=20, quiet_ms=0)
+                    self.assertEqual(observed["stop_reason"], "timeout")
+                    self.assertIn("Password:", observed["new_output"])
                     view = await interact([], wait_ms=20)
                     self.assertEqual(view["stop_reason"], "timeout")
                     view = await interact(line("list"))
